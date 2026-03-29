@@ -7,8 +7,8 @@ import ColorWheel from '@/components/ui/colorWheel';
 import { useGradientGenerator } from '@/hooks/useGradientGenerator';
 import { colorPresets } from '@/lib/constants';
 import { colorToParam } from '@/lib/utils';
-import { generateRecommendedColors } from '@/lib/services/colorRecommendation';
-import { Download, RefreshCw, Plus, Trash2, Palette, Sparkles, Layers, Code, Zap } from 'lucide-react';
+import { generateColorRecommendations, ColorScheme, getHarmonyName } from '@/lib/services/colorRecommendation';
+import { Download, RefreshCw, Palette, Sparkles, Layers, Code, Zap, Wand2, MousePointer2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export default function GradientGenerator() {
@@ -25,58 +25,54 @@ export default function GradientGenerator() {
     downloadGradient
   } = useGradientGenerator();
 
-  const [newColor, setNewColor] = useState('');
   const [apiLinkCopied, setApiLinkCopied] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<'free' | 'recommended'>('free');
+  const [recommendations, setRecommendations] = useState<ColorScheme[]>([]);
+  const [selectedRecommendation, setSelectedRecommendation] = useState(0);
 
   useEffect(() => {
     setMounted(true);
     generateGradient();
   }, [generateGradient]);
 
-  const handleColorChange = (index: number, color: string) => {
-    if (mode === 'recommended') {
-      // 在推荐模式下，只允许修改第一个颜色，然后自动生成推荐颜色
-      if (index === 0) {
-        const recommendedColors = generateRecommendedColors(color, 3);
-        setColors([color, ...recommendedColors]);
+  // 当模式或颜色变化时更新推荐
+  useEffect(() => {
+    if (mode === 'recommended' && colors.length > 0) {
+      const recs = generateColorRecommendations(colors[0]);
+      setRecommendations(recs);
+      if (recs.length > 0) {
+        setColors([recs[0].primary, recs[0].secondary]);
       }
-    } else {
-      // 自由模式下，允许修改任何颜色
-      const newColors = [...colors];
-      newColors[index] = color;
-      setColors(newColors);
+    }
+  }, [mode]);
+
+  const handleModeChange = (newMode: 'free' | 'recommended') => {
+    setMode(newMode);
+    setSelectedRecommendation(0);
+    if (newMode === 'recommended' && colors.length > 0) {
+      const recs = generateColorRecommendations(colors[0]);
+      setRecommendations(recs);
+      if (recs.length > 0) {
+        setColors([recs[0].primary, recs[0].secondary]);
+      }
     }
   };
 
   const handleWheelColorsChange = (newColors: string[]) => {
-    if (mode === 'recommended' && newColors.length > 0) {
-      // 在推荐模式下，只使用第一个颜色，然后生成推荐颜色
-      const recommendedColors = generateRecommendedColors(newColors[0], 3);
-      setColors([newColors[0], ...recommendedColors]);
-    } else {
-      // 自由模式下，使用所有选择的颜色
-      setColors(newColors);
-    }
+    setColors(newColors.slice(0, 2));
   };
 
-  const addColor = () => {
-    if (newColor && colors.length < 8) {
-      setColors([...colors, newColor]);
-      setNewColor('');
-    }
-  };
-
-  const removeColor = (index: number) => {
-    if (colors.length > 1) {
-      const newColors = colors.filter((_, i) => i !== index);
-      setColors(newColors);
+  const handleRecommendationSelect = (index: number) => {
+    setSelectedRecommendation(index);
+    const scheme = recommendations[index];
+    if (scheme) {
+      setColors([scheme.primary, scheme.secondary]);
     }
   };
 
   const applyPreset = (preset: typeof colorPresets[0]) => {
-    setColors(preset.colors);
+    setColors(preset.colors.slice(0, 2));
   };
 
   const generateApiLink = () => {
@@ -117,8 +113,8 @@ export default function GradientGenerator() {
             Gradient Generator
           </h1>
           <p className="text-lg sm:text-xl text-muted-foreground font-sans max-w-2xl mx-auto leading-relaxed">
-            Create stunning, randomized SVG gradients for your next project. 
-            <span className="text-primary font-medium ml-1">Simple, fast, and open source.</span>
+            创建精美的双色渐变背景，支持自由选择或智能推荐配色。
+            <span className="text-primary font-medium ml-1">简单、快速、专业。</span>
           </p>
         </div>
 
@@ -185,11 +181,11 @@ export default function GradientGenerator() {
                <div className="flex gap-4 text-sm text-muted-foreground">
                   <div className="flex items-center gap-1.5">
                     <div className="w-2 h-2 rounded-full bg-primary"></div>
-                    <span>Hex colors required</span>
+                    <span>双色渐变</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <div className="w-2 h-2 rounded-full bg-chart-2"></div>
-                    <span>Auto-optimized</span>
+                    <span>智能配色</span>
                   </div>
                 </div>
             </div>
@@ -232,99 +228,146 @@ export default function GradientGenerator() {
               </div>
             </div>
 
-            {/* Colors */}
+            {/* Color Selection */}
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-border">
                 <div className="flex items-center gap-2">
                   <Palette className="w-5 h-5 text-primary" />
-                  <h2 className="font-display font-semibold text-lg">Colors</h2>
+                  <h2 className="font-display font-semibold text-lg">Color Selection</h2>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant={mode === 'free' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => setMode('free')}
-                    className={mode === 'free' ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground'}
-                  >
-                    自由选择
-                  </Button>
-                  <Button
-                    variant={mode === 'recommended' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => setMode('recommended')}
-                    className={mode === 'recommended' ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground'}
-                  >
-                    推荐选择
-                  </Button>
-                </div>
+              </div>
+
+              {/* Mode Selection */}
+              <div className="grid grid-cols-2 gap-3 p-1 bg-muted rounded-xl">
+                <button
+                  onClick={() => handleModeChange('free')}
+                  className={`flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-medium transition-all ${
+                    mode === 'free'
+                      ? 'bg-white dark:bg-background shadow-sm text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <MousePointer2 className="w-4 h-4" />
+                  自由选择
+                </button>
+                <button
+                  onClick={() => handleModeChange('recommended')}
+                  className={`flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-medium transition-all ${
+                    mode === 'recommended'
+                      ? 'bg-white dark:bg-background shadow-sm text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Wand2 className="w-4 h-4" />
+                  推荐选择
+                </button>
+              </div>
+
+              {/* Mode Description */}
+              <div className="text-sm text-muted-foreground bg-muted/50 p-3 rounded-lg">
+                {mode === 'free' ? (
+                  <span className="flex items-center gap-2">
+                    <MousePointer2 className="w-4 h-4" />
+                    在色轮上自由选择和拖拽两种颜色，创建您独特的渐变组合
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <Wand2 className="w-4 h-4" />
+                    选择一个主色，系统将基于色彩理论为您推荐最佳配色方案
+                  </span>
+                )}
               </div>
 
               {/* Color Wheel */}
               <ColorWheel
-                colors={mode === 'recommended' ? [colors[0]] : colors}
+                colors={colors}
                 onColorsChange={handleWheelColorsChange}
                 mode={mode}
                 className="mb-4"
               />
-              
-              <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                {colors.map((color, index) => (
-                  <div key={index} className="flex items-center gap-3 group">
-                    <div className="relative flex-shrink-0">
-                       <Input
-                        type="color"
-                        value={color}
-                        onChange={(e) => handleColorChange(index, e.target.value)}
-                        disabled={mode === 'recommended' && index > 0}
-                        className={`w-12 h-12 p-1 rounded-xl cursor-pointer border-2 transition-colors ${mode === 'recommended' && index > 0 ? 'border-muted-foreground/30 cursor-not-allowed' : 'hover:border-primary'}`}
-                      />
-                    </div>
-                    <Input
-                      type="text"
-                      value={color.toUpperCase()}
-                      onChange={(e) => handleColorChange(index, e.target.value)}
-                      disabled={mode === 'recommended' && index > 0}
-                      className={`font-mono text-sm tracking-wider uppercase ${mode === 'recommended' && index > 0 ? 'opacity-70 cursor-not-allowed' : ''}`}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeColor(index)}
-                      disabled={colors.length <= 1 || (mode === 'recommended' && index > 0)}
-                      className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
 
-               {mode === 'free' && colors.length < 8 && (
-                <div className="flex items-center gap-3 pt-2">
-                   <div className="relative flex-shrink-0">
-                      <Input
-                        type="color"
-                        value={newColor || '#000000'}
-                        onChange={(e) => setNewColor(e.target.value)}
-                         className="w-12 h-12 p-1 rounded-xl cursor-pointer border-2 border-dashed border-muted-foreground/30 hover:border-primary transition-colors"
-                      />
-                   </div>
-                   <Input
-                      type="text"
-                      placeholder="#000000"
-                      value={newColor.toUpperCase()}
-                      onChange={(e) => setNewColor(e.target.value)}
-                      className="font-mono text-sm tracking-wider uppercase"
-                    />
-                   <Button 
-                    onClick={addColor}
-                    disabled={!newColor}
-                    className="bg-secondary text-secondary-foreground hover:bg-secondary/80"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </Button>
+              {/* Recommendation Cards - Only show in recommended mode */}
+              {mode === 'recommended' && recommendations.length > 0 && (
+                <div className="space-y-3">
+                  <div className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                    <Sparkles className="w-4 h-4" />
+                    推荐配色方案
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 max-h-[240px] overflow-y-auto pr-1">
+                    {recommendations.map((scheme, index) => (
+                      <button
+                        key={index}
+                        onClick={() => handleRecommendationSelect(index)}
+                        className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
+                          selectedRecommendation === index
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                        }`}
+                      >
+                        {/* 颜色预览 */}
+                        <div className="flex -space-x-2">
+                          <div
+                            className="w-10 h-10 rounded-full border-2 border-white shadow-sm"
+                            style={{ backgroundColor: scheme.primary }}
+                          />
+                          <div
+                            className="w-10 h-10 rounded-full border-2 border-white shadow-sm"
+                            style={{ backgroundColor: scheme.secondary }}
+                          />
+                        </div>
+                        
+                        {/* 方案信息 */}
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium truncate">
+                            {getHarmonyName(scheme.harmony)}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {scheme.primary} → {scheme.secondary}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-               )}
+              )}
+
+              {/* Color Inputs */}
+              <div className="space-y-3">
+                <div className="text-sm font-medium text-muted-foreground">颜色值</div>
+                <div className="grid grid-cols-2 gap-3">
+                  {colors.slice(0, 2).map((color, index) => (
+                    <div key={index} className="space-y-2">
+                      <label className="text-xs text-muted-foreground">
+                        {index === 0 ? '主色 (Primary)' : '辅色 (Secondary)'}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          type="color"
+                          value={color}
+                          onChange={(e) => {
+                            const newColors = [...colors];
+                            newColors[index] = e.target.value;
+                            setColors(newColors);
+                          }}
+                          disabled={mode === 'recommended' && index === 1}
+                          className="w-12 h-10 p-1 rounded-lg cursor-pointer"
+                        />
+                        <Input
+                          type="text"
+                          value={color.toUpperCase()}
+                          onChange={(e) => {
+                            const newColors = [...colors];
+                            newColors[index] = e.target.value;
+                            setColors(newColors);
+                          }}
+                          disabled={mode === 'recommended' && index === 1}
+                          className="flex-1 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Presets */}
@@ -342,7 +385,7 @@ export default function GradientGenerator() {
                   >
                     <div 
                       className="absolute inset-0" 
-                      style={{ background: `linear-gradient(135deg, ${preset.colors.join(', ')})` }}
+                      style={{ background: `linear-gradient(135deg, ${preset.colors[0]}, ${preset.colors[1] || preset.colors[0]})` }}
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
                     <div className="absolute bottom-0 left-0 right-0 p-2 bg-gradient-to-t from-black/50 to-transparent">

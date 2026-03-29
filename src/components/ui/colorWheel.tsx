@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { ColorScheme, generateColorRecommendations, getHarmonyName, getHarmonyDescription, calculateHarmonyScore } from '@/lib/services/colorRecommendation';
 
-interface ColorWheelProps {
+export interface ColorWheelProps {
   colors: string[];
   onColorsChange: (colors: string[]) => void;
   mode: 'free' | 'recommended';
@@ -11,14 +12,42 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [recommendations, setRecommendations] = useState<ColorScheme[]>([]);
+  const [selectedRecommendation, setSelectedRecommendation] = useState<number>(0);
+  const [harmonyScore, setHarmonyScore] = useState<number>(0);
+
+  // 当主色变化时生成推荐
+  useEffect(() => {
+    if (mode === 'recommended' && colors.length > 0) {
+      const primaryColor = colors[0];
+      const recs = generateColorRecommendations(primaryColor);
+      setRecommendations(recs);
+      
+      // 应用当前选中的推荐方案
+      if (recs.length > 0) {
+        const scheme = recs[selectedRecommendation] || recs[0];
+        onColorsChange([scheme.primary, scheme.secondary]);
+        setHarmonyScore(calculateHarmonyScore([scheme.primary, scheme.secondary]));
+      }
+    }
+  }, [mode, colors[0]]);
+
+  // 当选择不同的推荐方案时
+  const handleRecommendationSelect = (index: number) => {
+    setSelectedRecommendation(index);
+    const scheme = recommendations[index];
+    if (scheme) {
+      onColorsChange([scheme.primary, scheme.secondary]);
+      setHarmonyScore(calculateHarmonyScore([scheme.primary, scheme.secondary]));
+    }
+  };
 
   const getColorPosition = useCallback((color: string, centerX: number, centerY: number, radius: number): { x: number; y: number } => {
-    // Convert hex to HSL
     const hsl = hexToHsl(color);
     if (!hsl) return { x: centerX, y: centerY - radius * 0.6 };
 
-    const angle = hsl.h * Math.PI / 180;
-    const distance = radius * (1 - hsl.l / 100) * 0.8;
+    const angle = (hsl.h - 90) * Math.PI / 180;
+    const distance = radius * 0.4 + (radius * 0.5) * (hsl.s / 100);
 
     return {
       x: centerX + Math.cos(angle) * distance,
@@ -26,21 +55,38 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
     };
   }, []);
 
-  const drawColorHandle = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number, isActive: boolean, color: string) => {
-    // Draw outer circle with color
+  const drawColorHandle = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number, isActive: boolean, color: string, label?: string) => {
+    // 外发光效果
+    if (isActive) {
+      ctx.beginPath();
+      ctx.arc(x, y, 16, 0, 2 * Math.PI);
+      ctx.fillStyle = color + '40';
+      ctx.fill();
+    }
+
+    // 外圈
     ctx.beginPath();
     ctx.arc(x, y, isActive ? 12 : 10, 0, 2 * Math.PI);
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.strokeStyle = '#333333';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
     ctx.stroke();
     
-    // Draw inner white circle for contrast
+    // 内圈
     ctx.beginPath();
     ctx.arc(x, y, isActive ? 6 : 5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = isActive ? '#ffffff' : 'rgba(255,255,255,0.5)';
     ctx.fill();
+
+    // 标签
+    if (label) {
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillStyle = '#333333';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y);
+    }
   }, []);
 
   const drawColorWheel = useCallback(() => {
@@ -54,39 +100,73 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
     const height = canvas.height;
     const centerX = width / 2;
     const centerY = height / 2;
-    const radius = Math.min(width, height) / 2 - 20;
+    const radius = Math.min(width, height) / 2 - 25;
 
     ctx.clearRect(0, 0, width, height);
 
-    // Draw color wheel
-    for (let angle = 0; angle < 360; angle += 1) {
-      const gradient = ctx.createLinearGradient(centerX - radius, centerY, centerX + radius, centerY);
-      gradient.addColorStop(0, `hsl(${angle}, 100%, 50%)`);
-      gradient.addColorStop(1, `hsl(${angle + 180}, 100%, 50%)`);
-      
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, radius, (angle - 0.5) * Math.PI / 180, (angle + 0.5) * Math.PI / 180);
-      ctx.lineTo(centerX, centerY);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-    }
+    // 绘制色轮背景
+    const imageData = ctx.createImageData(width, height);
+    const data = imageData.data;
 
-    // Draw center circle (white)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const dx = x - centerX;
+        const dy = y - centerY;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+
+        if (distance <= radius) {
+          const angle = Math.atan2(dy, dx);
+          const hue = ((angle * 180 / Math.PI) + 90 + 360) % 360;
+          const saturation = Math.min(100, (distance / radius) * 100);
+          
+          const [r, g, b] = hslToRgb(hue, saturation, 50);
+          const index = (y * width + x) * 4;
+          data[index] = r;
+          data[index + 1] = g;
+          data[index + 2] = b;
+          data[index + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+
+    // 绘制中心白色区域
     ctx.beginPath();
-    ctx.arc(centerX, centerY, radius * 0.4, 0, 2 * Math.PI);
+    ctx.arc(centerX, centerY, radius * 0.35, 0, 2 * Math.PI);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = '#e0e0e0';
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Draw color handles
-    colors.forEach((color, index) => {
-      const position = getColorPosition(color, centerX, centerY, radius);
-      drawColorHandle(ctx, position.x, position.y, index === activeIndex, color);
+    // 绘制颜色手柄
+    const displayColors = mode === 'recommended' && recommendations.length > 0
+      ? [recommendations[selectedRecommendation]?.primary || colors[0], recommendations[selectedRecommendation]?.secondary || colors[1]]
+      : colors.slice(0, 2);
+
+    displayColors.forEach((color, index) => {
+      if (color) {
+        const position = getColorPosition(color, centerX, centerY, radius);
+        const label = index === 0 ? '1' : '2';
+        drawColorHandle(ctx, position.x, position.y, index === activeIndex, color, label);
+      }
     });
-  }, [colors, activeIndex, getColorPosition, drawColorHandle]);
+
+    // 绘制连接线
+    if (displayColors.length === 2 && displayColors[0] && displayColors[1]) {
+      const pos1 = getColorPosition(displayColors[0], centerX, centerY, radius);
+      const pos2 = getColorPosition(displayColors[1], centerX, centerY, radius);
+      
+      ctx.beginPath();
+      ctx.moveTo(pos1.x, pos1.y);
+      ctx.lineTo(pos2.x, pos2.y);
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }, [colors, activeIndex, getColorPosition, drawColorHandle, mode, recommendations, selectedRecommendation]);
 
   useEffect(() => {
     drawColorWheel();
@@ -120,18 +200,16 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
     return { h, s: s * 100, l: l * 100 };
   };
 
-  const hslToHex = (h: number, s: number, l: number): string => {
+  const hslToRgb = (h: number, s: number, l: number): [number, number, number] => {
     s /= 100;
     l /= 100;
-
     const k = (n: number) => (n + h / 30) % 12;
     const a = s * Math.min(l, 1 - l);
     const f = (n: number) => {
       const color = l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-      return Math.round(255 * color).toString(16).padStart(2, '0');
+      return Math.round(255 * color);
     };
-
-    return `#${f(0)}${f(8)}${f(4)}`;
+    return [f(0), f(8), f(4)];
   };
 
   const getColorFromPosition = (x: number, y: number): string => {
@@ -140,7 +218,7 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
 
     const centerX = canvas.width / 2;
     const centerY = canvas.height / 2;
-    const radius = Math.min(canvas.width, canvas.height) / 2 - 20;
+    const radius = Math.min(canvas.width, canvas.height) / 2 - 25;
 
     const dx = x - centerX;
     const dy = y - centerY;
@@ -150,17 +228,28 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
       return '#000000';
     }
 
-    if (distance < radius * 0.4) {
-      // Center white area
-      const lightness = 100 - (distance / (radius * 0.4)) * 30;
+    if (distance < radius * 0.35) {
+      const lightness = 100 - (distance / (radius * 0.35)) * 20;
       return hslToHex(0, 0, lightness);
     }
 
-    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
-    const hue = (angle + 360) % 360;
-    const lightness = 50 - (distance - radius * 0.4) / (radius * 0.6) * 30;
+    const angle = Math.atan2(dy, dx);
+    const hue = ((angle * 180 / Math.PI) + 90 + 360) % 360;
+    const saturation = Math.min(100, ((distance - radius * 0.35) / (radius * 0.65)) * 100);
 
-    return hslToHex(hue, 100, lightness);
+    return hslToHex(hue, saturation, 50);
+  };
+
+  const hslToHex = (h: number, s: number, l: number): string => {
+    s /= 100;
+    l /= 100;
+    const k = (n: number) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n: number) => {
+      const color = l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+      return Math.round(255 * color).toString(16).padStart(2, '0');
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -171,36 +260,62 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    // Check if clicking on a color handle
     const centerX = canvas.width / 2;
     const centerY = canvas.height / 2;
-    const radius = Math.min(canvas.width, canvas.height) / 2 - 20;
+    const radius = Math.min(canvas.width, canvas.height) / 2 - 25;
 
-    for (let i = 0; i < colors.length; i++) {
-      const position = getColorPosition(colors[i], centerX, centerY, radius);
+    // 检查是否点击了颜色手柄
+    const displayColors = mode === 'recommended' && recommendations.length > 0
+      ? [recommendations[selectedRecommendation]?.primary || colors[0], recommendations[selectedRecommendation]?.secondary || colors[1]]
+      : colors.slice(0, 2);
+
+    for (let i = 0; i < displayColors.length; i++) {
+      if (!displayColors[i]) continue;
+      const position = getColorPosition(displayColors[i], centerX, centerY, radius);
       const dx = x - position.x;
       const dy = y - position.y;
       const distance = Math.sqrt(dx * dx + dy * dy);
 
-      if (distance <= 12) {
+      if (distance <= 15) {
         setActiveIndex(i);
         setIsDragging(true);
         return;
       }
     }
 
-    // If not clicking on a handle, add a new color if in free mode
+    // 在自由模式下，点击色轮添加/修改颜色
     if (mode === 'free') {
       const newColor = getColorFromPosition(x, y);
-      // 在自由模式下，最多选择两种颜色
       if (colors.length < 2) {
         onColorsChange([...colors, newColor]);
       } else {
-        // 如果已经有两种颜色，替换最后一种
+        // 找到最近的颜色手柄并替换
+        let closestIndex = 0;
+        let minDistance = Infinity;
+        
+        displayColors.forEach((color, index) => {
+          if (!color) return;
+          const pos = getColorPosition(color, centerX, centerY, radius);
+          const dist = Math.sqrt(Math.pow(x - pos.x, 2) + Math.pow(y - pos.y, 2));
+          if (dist < minDistance) {
+            minDistance = dist;
+            closestIndex = index;
+          }
+        });
+
         const newColors = [...colors];
-        newColors[1] = newColor;
+        newColors[closestIndex] = newColor;
         onColorsChange(newColors);
+        setActiveIndex(closestIndex);
+        setIsDragging(true);
       }
+    } else {
+      // 在推荐模式下，只允许修改主色
+      const newColor = getColorFromPosition(x, y);
+      const newColors = [newColor, colors[1] || '#000000'];
+      onColorsChange(newColors);
+      setActiveIndex(0);
+      setIsDragging(true);
     }
   };
 
@@ -215,9 +330,17 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
     const y = e.clientY - rect.top;
 
     const newColor = getColorFromPosition(x, y);
-    const newColors = [...colors];
-    newColors[activeIndex] = newColor;
-    onColorsChange(newColors);
+    
+    if (mode === 'free') {
+      const newColors = [...colors];
+      newColors[activeIndex] = newColor;
+      onColorsChange(newColors);
+    } else {
+      // 推荐模式下只更新主色
+      if (activeIndex === 0) {
+        onColorsChange([newColor, colors[1] || '#000000']);
+      }
+    }
   };
 
   const handleMouseUp = () => {
@@ -226,22 +349,103 @@ const ColorWheel: React.FC<ColorWheelProps> = ({ colors, onColorsChange, mode, c
   };
 
   return (
-    <div className={`relative ${className}`}>
-      <canvas
-        ref={canvasRef}
-        width={300}
-        height={300}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        className="cursor-crosshair border border-border rounded-xl"
-      />
-      {mode === 'recommended' && (
-        <div className="absolute top-2 right-2 bg-white/80 backdrop-blur-sm px-2 py-1 rounded-md text-xs font-medium text-muted-foreground border border-border">
-          推荐模式
+    <div className={`space-y-4 ${className}`}>
+      {/* 色轮画布 */}
+      <div className="relative flex justify-center">
+        <canvas
+          ref={canvasRef}
+          width={280}
+          height={280}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={handleMouseUp}
+          className="cursor-crosshair rounded-full shadow-lg"
+        />
+        
+        {/* 模式标签 */}
+        <div className="absolute top-2 right-2 bg-white/90 backdrop-blur-sm px-3 py-1.5 rounded-full text-xs font-medium text-muted-foreground border border-border shadow-sm">
+          {mode === 'free' ? '自由选择' : '推荐选择'}
+        </div>
+
+        {/* 和谐度评分 */}
+        {mode === 'recommended' && harmonyScore > 0 && (
+          <div className="absolute bottom-2 left-2 bg-white/90 backdrop-blur-sm px-3 py-1.5 rounded-full text-xs font-medium border border-border shadow-sm">
+            <span className="text-muted-foreground">和谐度: </span>
+            <span className={harmonyScore >= 80 ? 'text-green-600' : harmonyScore >= 60 ? 'text-yellow-600' : 'text-orange-600'}>
+              {harmonyScore}分
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 推荐方案选择器 */}
+      {mode === 'recommended' && recommendations.length > 0 && (
+        <div className="space-y-3">
+          <div className="text-sm font-medium text-muted-foreground">
+            推荐配色方案
+          </div>
+          <div className="grid grid-cols-1 gap-2 max-h-[200px] overflow-y-auto">
+            {recommendations.map((scheme, index) => (
+              <button
+                key={index}
+                onClick={() => handleRecommendationSelect(index)}
+                className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                  selectedRecommendation === index
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                }`}
+              >
+                {/* 颜色预览 */}
+                <div className="flex -space-x-1">
+                  <div
+                    className="w-8 h-8 rounded-full border-2 border-white shadow-sm"
+                    style={{ backgroundColor: scheme.primary }}
+                  />
+                  <div
+                    className="w-8 h-8 rounded-full border-2 border-white shadow-sm"
+                    style={{ backgroundColor: scheme.secondary }}
+                  />
+                </div>
+                
+                {/* 方案信息 */}
+                <div className="flex-1 text-left">
+                  <div className="text-sm font-medium">
+                    {getHarmonyName(scheme.harmony)}
+                  </div>
+                  <div className="text-xs text-muted-foreground line-clamp-1">
+                    {getHarmonyDescription(scheme.harmony)}
+                  </div>
+                </div>
+
+                {/* 和谐度 */}
+                <div className="text-xs font-medium text-muted-foreground">
+                  {calculateHarmonyScore([scheme.primary, scheme.secondary])}分
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
+
+      {/* 颜色值显示 */}
+      <div className="grid grid-cols-2 gap-3">
+        {colors.slice(0, 2).map((color, index) => (
+          <div
+            key={index}
+            className="flex items-center gap-2 p-2 rounded-lg border border-border bg-muted/30"
+          >
+            <div
+              className="w-6 h-6 rounded-full border border-border"
+              style={{ backgroundColor: color }}
+            />
+            <span className="text-xs font-mono uppercase">{color}</span>
+            <span className="text-xs text-muted-foreground">
+              {index === 0 ? '(主色)' : '(辅色)'}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 };
